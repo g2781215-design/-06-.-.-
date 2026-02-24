@@ -1,0 +1,299 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace DesignPatternsDemo
+{
+    // =======================
+    // STRATEGY PATTERN
+    // =======================
+
+    public interface ICostCalculationStrategy
+    {
+        decimal CalculateCost(TravelRequest request);
+    }
+
+    public enum ServiceClass
+    {
+        Economy,
+        Business
+    }
+
+    public class TravelRequest
+    {
+        public double DistanceKm { get; set; }
+        public ServiceClass Class { get; set; }
+        public int Passengers { get; set; }
+        public bool HasBaggage { get; set; }
+        public bool IsChildDiscount { get; set; }
+        public bool IsSeniorDiscount { get; set; }
+    }
+
+    public class FlightCostStrategy : ICostCalculationStrategy
+    {
+        public decimal CalculateCost(TravelRequest request)
+        {
+            decimal baseRate = 0.12m;
+            decimal classMultiplier = request.Class == ServiceClass.Business ? 2.5m : 1m;
+            decimal baggageFee = request.HasBaggage ? 30m : 0m;
+
+            decimal cost = (decimal)request.DistanceKm * baseRate * classMultiplier;
+            cost += baggageFee;
+
+            return ApplyDiscounts(cost, request);
+        }
+
+        private decimal ApplyDiscounts(decimal cost, TravelRequest request)
+        {
+            if (request.IsChildDiscount) cost *= 0.7m;
+            if (request.IsSeniorDiscount) cost *= 0.8m;
+
+            return cost * request.Passengers;
+        }
+    }
+
+    public class TrainCostStrategy : ICostCalculationStrategy
+    {
+        public decimal CalculateCost(TravelRequest request)
+        {
+            decimal baseRate = 0.05m;
+            decimal classMultiplier = request.Class == ServiceClass.Business ? 1.8m : 1m;
+            decimal baggageFee = request.HasBaggage ? 10m : 0m;
+
+            decimal cost = (decimal)request.DistanceKm * baseRate * classMultiplier;
+            cost += baggageFee;
+
+            return ApplyDiscounts(cost, request);
+        }
+
+        private decimal ApplyDiscounts(decimal cost, TravelRequest request)
+        {
+            if (request.IsChildDiscount) cost *= 0.5m;
+            if (request.IsSeniorDiscount) cost *= 0.75m;
+
+            return cost * request.Passengers;
+        }
+    }
+
+    public class BusCostStrategy : ICostCalculationStrategy
+    {
+        public decimal CalculateCost(TravelRequest request)
+        {
+            decimal baseRate = 0.03m;
+            decimal baggageFee = request.HasBaggage ? 5m : 0m;
+
+            decimal cost = (decimal)request.DistanceKm * baseRate;
+            cost += baggageFee;
+
+            return ApplyDiscounts(cost, request);
+        }
+
+        private decimal ApplyDiscounts(decimal cost, TravelRequest request)
+        {
+            if (request.IsChildDiscount) cost *= 0.6m;
+            if (request.IsSeniorDiscount) cost *= 0.85m;
+
+            return cost * request.Passengers;
+        }
+    }
+
+    public class TravelBookingContext
+    {
+        private ICostCalculationStrategy _strategy;
+
+        public void SetStrategy(ICostCalculationStrategy strategy)
+        {
+            _strategy = strategy ?? throw new ArgumentNullException(nameof(strategy));
+        }
+
+        public decimal Calculate(TravelRequest request)
+        {
+            if (_strategy == null)
+                throw new InvalidOperationException("Стратегия расчета не выбрана.");
+
+            Validate(request);
+            return _strategy.CalculateCost(request);
+        }
+
+        private void Validate(TravelRequest request)
+        {
+            if (request.DistanceKm <= 0)
+                throw new ArgumentException("Расстояние должно быть больше 0.");
+
+            if (request.Passengers <= 0)
+                throw new ArgumentException("Количество пассажиров должно быть больше 0.");
+        }
+    }
+
+    // =======================
+    // OBSERVER PATTERN
+    // =======================
+
+    public interface IObserver
+    {
+        string Name { get; }
+        Task UpdateAsync(string stock, decimal price);
+    }
+
+    public interface ISubject
+    {
+        void Subscribe(string stock, IObserver observer);
+        void Unsubscribe(string stock, IObserver observer);
+        Task SetPriceAsync(string stock, decimal price);
+    }
+
+    public class StockExchange : ISubject
+    {
+        private readonly Dictionary<string, decimal> _prices = new();
+        private readonly Dictionary<string, List<IObserver>> _subscribers = new();
+        private readonly Dictionary<IObserver, int> _notificationStats = new();
+
+        public void Subscribe(string stock, IObserver observer)
+        {
+            if (!_subscribers.ContainsKey(stock))
+                _subscribers[stock] = new List<IObserver>();
+
+            _subscribers[stock].Add(observer);
+
+            if (!_notificationStats.ContainsKey(observer))
+                _notificationStats[observer] = 0;
+
+            Console.WriteLine($"[LOG] {observer.Name} подписан на {stock}");
+        }
+
+        public void Unsubscribe(string stock, IObserver observer)
+        {
+            if (_subscribers.ContainsKey(stock))
+            {
+                _subscribers[stock].Remove(observer);
+                Console.WriteLine($"[LOG] {observer.Name} отписан от {stock}");
+            }
+        }
+
+        public async Task SetPriceAsync(string stock, decimal price)
+        {
+            _prices[stock] = price;
+            Console.WriteLine($"\n[MARKET] {stock} новая цена: {price}");
+
+            if (_subscribers.ContainsKey(stock))
+            {
+                var tasks = _subscribers[stock]
+                    .Select(observer => NotifyAsync(observer, stock, price));
+
+                await Task.WhenAll(tasks);
+            }
+        }
+
+        private async Task NotifyAsync(IObserver observer, string stock, decimal price)
+        {
+            await observer.UpdateAsync(stock, price);
+            _notificationStats[observer]++;
+        }
+
+        public void PrintReport()
+        {
+            Console.WriteLine("\n===== ОТЧЕТ =====");
+            foreach (var stat in _notificationStats)
+            {
+                Console.WriteLine($"{stat.Key.Name}: уведомлений = {stat.Value}");
+            }
+        }
+    }
+
+    public class Trader : IObserver
+    {
+        public string Name { get; }
+        private readonly decimal _threshold;
+
+        public Trader(string name, decimal threshold)
+        {
+            Name = name;
+            _threshold = threshold;
+        }
+
+        public Task UpdateAsync(string stock, decimal price)
+        {
+            if (price >= _threshold)
+                Console.WriteLine($"Трейдер {Name}: {stock} достиг порога {price}");
+
+            return Task.CompletedTask;
+        }
+    }
+
+    public class TradingRobot : IObserver
+    {
+        public string Name { get; }
+        private readonly decimal _buyBelow;
+
+        public TradingRobot(string name, decimal buyBelow)
+        {
+            Name = name;
+            _buyBelow = buyBelow;
+        }
+
+        public Task UpdateAsync(string stock, decimal price)
+        {
+            if (price <= _buyBelow)
+                Console.WriteLine($"Робот {Name}: Покупка {stock} по цене {price}");
+
+            return Task.CompletedTask;
+        }
+    }
+
+    // =======================
+    // PROGRAM
+    // =======================
+
+    class Program
+    {
+        static async Task Main()
+        {
+            Console.WriteLine("===== STRATEGY DEMO =====");
+
+            var context = new TravelBookingContext();
+
+            var request = new TravelRequest
+            {
+                DistanceKm = 1200,
+                Class = ServiceClass.Business,
+                Passengers = 2,
+                HasBaggage = true,
+                IsChildDiscount = false,
+                IsSeniorDiscount = true
+            };
+
+            context.SetStrategy(new FlightCostStrategy());
+            Console.WriteLine($"Самолет: {context.Calculate(request)}");
+
+            context.SetStrategy(new TrainCostStrategy());
+            Console.WriteLine($"Поезд: {context.Calculate(request)}");
+
+            context.SetStrategy(new BusCostStrategy());
+            Console.WriteLine($"Автобус: {context.Calculate(request)}");
+
+
+            Console.WriteLine("\n===== OBSERVER DEMO =====");
+
+            var exchange = new StockExchange();
+
+            var trader = new Trader("Alice", 105);
+            var robot = new TradingRobot("BotX", 95);
+
+            exchange.Subscribe("AAPL", trader);
+            exchange.Subscribe("AAPL", robot);
+
+            var random = new Random();
+
+            for (int i = 0; i < 5; i++)
+            {
+                decimal price = random.Next(90, 110);
+                await exchange.SetPriceAsync("AAPL", price);
+                await Task.Delay(500);
+            }
+
+            exchange.PrintReport();
+        }
+    }
+}
